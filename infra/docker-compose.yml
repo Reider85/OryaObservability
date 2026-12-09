@@ -97,7 +97,7 @@ services:
   eval-redis:
     image: redis:7
     restart: unless-stopped
-    command: redis-server --requirepass ${EVAL_REDIS_AUTH:-eval-redis-secret} --maxmemory-policy noeviction --database 1
+    command: redis-server --requirepass ${EVAL_REDIS_AUTH:-eval-redis-secret} --maxmemory-policy noeviction
     environment:
       REDIS_AUTH: ${EVAL_REDIS_AUTH:-eval-redis-secret}
     volumes:

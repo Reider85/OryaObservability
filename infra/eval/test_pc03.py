@@ -2,29 +2,31 @@
 """
 Test script to verify PC03 implementation
 """
-import os
+import sys
+
 import yaml
-import subprocess
+
 
 def test_docker_compose_config():
     """Test that docker-compose.yml has correct eval services"""
     print("Testing docker-compose.yml configuration...")
     
-    with open('C:/projects/OryaObservability/infra/docker-compose.yml', 'r') as f:
+    with open('C:/projects/OryaObservability/infra/docker-compose.yml', 'r', encoding='utf-8') as f:
         config = yaml.safe_load(f)
     
     # Check eval-redis service
     assert 'eval-redis' in config['services'], "eval-redis service missing"
     redis_service = config['services']['eval-redis']
     assert redis_service['image'] == 'redis:7', "eval-redis should use redis:7"
-    assert '--database 1' in redis_service['command'], "eval-redis should use database 1"
+    assert '--database 1' not in redis_service['command'], "redis-server has no --database flag"
     
     # Check eval-worker service
     assert 'eval-worker' in config['services'], "eval-worker service missing"
     worker_service = config['services']['eval-worker']
-    assert worker_service['image'] == 'eval-worker:latest', "eval-worker should use custom image"
+    assert worker_service['build']['dockerfile'] == 'infra/eval/Dockerfile', "eval-worker should build from eval Dockerfile"
     assert worker_service['scale'] == 2, "eval-worker should scale to 2"
     assert 'EVAL_REDIS_URL' in worker_service['environment'], "EVAL_REDIS_URL missing"
+    assert 'redis://eval-redis:6379/1' in worker_service['environment']['EVAL_REDIS_URL'], "eval-worker should select database 1 via URL"
     assert 'EVAL_QUEUE_NAME' in worker_service['environment'], "EVAL_QUEUE_NAME missing"
     
     # Check eval_redis_data volume
@@ -46,7 +48,7 @@ def test_env_example():
         'OPENAI_API_KEY'
     ]
     
-    with open('C:/projects/OryaObservability/infra/.env.example', 'r') as f:
+    with open('C:/projects/OryaObservability/infra/.env.example', 'r', encoding='utf-8') as f:
         content = f.read()
     
     for var in required_vars:
@@ -69,19 +71,19 @@ def test_worker_dockerfile():
         'pyarrow'
     ]
     
-    with open('C:/projects/OryaObservability/infra/eval/worker.Dockerfile', 'r') as f:
+    with open('C:/projects/OryaObservability/infra/eval/Dockerfile', 'r', encoding='utf-8') as f:
         content = f.read()
     
     for package in required_packages:
-        assert package in content, f"{package} missing from worker.Dockerfile"
+        assert package in content, f"{package} missing from Dockerfile"
     
-    print("OK: worker.Dockerfile has all required dependencies")
+    print("OK: Dockerfile has all required dependencies")
 
 def test_supervisord_config():
     """Test that supervisord.conf has correct configuration"""
     print("Testing supervisord.conf...")
     
-    with open('C:/projects/OryaObservability/infra/eval/supervisord.conf', 'r') as f:
+    with open('C:/projects/OryaObservability/infra/eval/supervisord.conf', 'r', encoding='utf-8') as f:
         content = f.read()
     
     assert '[rqevalworker]' in content, "rqevalworker section missing"
@@ -95,7 +97,7 @@ def test_readme():
     """Test that README.md has all required sections"""
     print("Testing README.md...")
     
-    with open('C:/projects/OryaObservability/infra/eval/README.md', 'r') as f:
+    with open('C:/projects/OryaObservability/infra/eval/README.md', 'r', encoding='utf-8') as f:
         content = f.read()
     
     required_sections = [
@@ -126,17 +128,17 @@ def main():
         print("\nDoD Checklist:")
         print("- [x] docker compose config is valid (services eval-redis and eval-worker present)")
         print("- [x] .env.example contains all required variables")
-        print("- [x] eval-redis service uses database 1")
+        print("- [x] eval-redis database 1 is selected by eval-worker URL")
         print("- [x] eval-worker service scales to 2 replicas")
         print("- [x] All required dependencies are in worker.Dockerfile")
         print("- [x] supervisord.conf has correct restart policy")
         print("- [x] README.md has usage instructions")
         
-    except Exception as e:
+    except (AssertionError, KeyError, OSError, yaml.YAMLError) as e:
         print(f"\nTest failed: {e}")
         return 1
     
     return 0
 
 if __name__ == "__main__":
-    exit(main())
+    sys.exit(main())
