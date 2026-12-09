@@ -30,6 +30,21 @@ function Write-Header($msg) {
     Write-Host "$('=' * 70)`n" -ForegroundColor Cyan
 }
 
+function Invoke-DockerQuiet {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$DockerArgs
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        & docker @DockerArgs 2>$null
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+}
+
 Write-Header 'Orya Observability — Stack Shutdown'
 
 # Pre-flight
@@ -37,7 +52,7 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     Write-Error 'Docker is not installed or not in PATH.'
     exit 1
 }
-if (-not (docker info 2>$null)) {
+if (-not (Invoke-DockerQuiet -DockerArgs @('info'))) {
     Write-Error 'Docker daemon is not running.'
     exit 1
 }
@@ -48,7 +63,8 @@ if ($RemoveVolumes) { $downArgs += '-v' }
 if ($RemoveImages)  { $downArgs += '--rmi', 'all' }
 
 Write-Host "  docker compose $($downArgs -join ' ')" -ForegroundColor DarkGray
-& docker compose @downArgs
+$downCmd = @('--log-level', 'error', 'compose') + $downArgs
+Invoke-DockerQuiet -DockerArgs $downCmd
 if ($LASTEXITCODE -ne 0) {
     Write-Error "docker compose down exited with code $LASTEXITCODE"
     exit $LASTEXITCODE
@@ -58,24 +74,26 @@ if ($LASTEXITCODE -ne 0) {
 $driftCompose = Join-Path $RootDir 'scripts\cron\docker-compose.drift.yml'
 if (Test-Path $driftCompose) {
     Write-Host "  Checking for drift-detector..."
-    try {
-        & docker compose -f $driftCompose down
-        Write-Host "  [OK] Drift-detector stopped." -ForegroundColor Green
+    Invoke-DockerQuiet -DockerArgs @('--log-level', 'error', 'compose', '-f', $driftCompose, 'down')
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "  [WARN] Failed to stop drift-detector (exit code $LASTEXITCODE)." -ForegroundColor Yellow
     }
-    catch {
-        Write-Host "  [WARN] Failed to stop drift-detector: $($_.Exception.Message)" -ForegroundColor Yellow
+    else {
+        Write-Host "  [OK] Drift-detector stopped." -ForegroundColor Green
     }
 }
 
 # Check remaining containers
 Write-Header 'Post-down Status'
-$remaining = & docker compose -f $ComposeFile -f $OverrideFile ps --format json 2>$null | ConvertFrom-Json
-$remainingCount = ($remaining | Where-Object { $_.Service -match 'orya-observability' }).Count
+$remainingRaw = Invoke-DockerQuiet -DockerArgs @('--log-level', 'error', 'compose', '-f', $ComposeFile, '-f', $OverrideFile, '--env-file', $EnvFile, 'ps', '--format', 'json')
+$remaining = @($remainingRaw | ForEach-Object { $_ | ConvertFrom-Json })
+$running = @($remaining | Where-Object { $_.Name -match '^orya-observability-' -or $_.Name -eq 'drift-detector' })
+$remainingCount = $running.Count
 
 if ($remainingCount -gt 0) {
     Write-Host "  [WARN] $remainingCount containers still running:" -ForegroundColor Yellow
-    $remaining | Where-Object { $_.Service -match 'orya-observability' } | ForEach-Object {
-        Write-Host "    $($_.Service) - $($_.State)" -ForegroundColor Yellow
+    $running | ForEach-Object {
+        Write-Host "    $($_.Name) - $($_.State)" -ForegroundColor Yellow
     }
 }
 else {

@@ -1,9 +1,7 @@
-version: '3.8'
-
 services:
   drift-detector:
     build:
-      context: ..
+      context: ../..
       dockerfile: scripts/cron/Dockerfile
     container_name: drift-detector
     restart: unless-stopped
@@ -26,11 +24,8 @@ services:
 
       # Logging
       - PYTHONUNBUFFERED=1
-    depends_on:
-      clickhouse:
-        condition: service_healthy
     networks:
-      - orya-network
+      - orya-observability_default
     healthcheck:
       test: ["CMD", "python", "-c", "import sys; sys.exit(0)"]
       interval: 30s
@@ -39,5 +34,5 @@ services:
       start_period: 10s
 
 networks:
-  orya-network:
+  orya-observability_default:
     external: true
