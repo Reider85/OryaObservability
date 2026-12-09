@@ -41,6 +41,18 @@ optional extra). If the extra is missing the SDK logs a warning and runs
 in-process only (`sdk._proxy is None`) — it never fails startup over a
 missing proxy dependency.
 
+Standalone process (loads `infra/.env`, then blocks until Ctrl+C):
+
+```bash
+python scripts/run_llm_proxy.py --env-file infra/.env
+```
+
+The OpenAI-compatible alias `POST /v1/chat/completions` is equivalent to
+`POST /llm/v1/chat/completions`. Set `AGENT_OBS_PROXY_INBOUND_API_KEY` to
+require `Authorization: Bearer <key>` from clients; when empty, no inbound
+auth is enforced. Set `AGENT_OBS_PROXY_DEFAULT_MODEL` to fill in `model`
+when the client omits it.
+
 ## Switching an agent onto the proxy
 
 Point the agent's OpenAI-compatible client at the proxy instead of the real
@@ -123,8 +135,12 @@ See the `# --- LLM proxy mode (PP39 ...)` block in `infra/.env.example`. Key
 vars: `AGENT_OBS_PROXY_MODE`, `AGENT_OBS_PROXY_HOST`/`_PORT`,
 `AGENT_OBS_PROXY_UPSTREAM_PROVIDER`
 (`openai`/`anthropic`/`azure_openai`/`custom`), `AGENT_OBS_PROXY_UPSTREAM_BASE_URL`,
-`AGENT_OBS_PROXY_UPSTREAM_API_KEY_ENV`, `AGENT_OBS_PROXY_REQUEST_TIMEOUT_SECONDS`,
+`AGENT_OBS_PROXY_UPSTREAM_API_KEY_ENV`, `AGENT_OBS_PROXY_DEFAULT_MODEL`,
+`AGENT_OBS_PROXY_INBOUND_API_KEY`, `AGENT_OBS_PROXY_REQUEST_TIMEOUT_SECONDS`,
 `AGENT_OBS_PROXY_STREAMING_ENABLED`, `AGENT_OBS_PROXY_LOG_BODIES`(+`_MAX_BYTES`).
+For z.ai, set `_UPSTREAM_BASE_URL=https://api.z.ai/api/paas/v4` — the proxy
+appends `/chat/completions` — and point `_UPSTREAM_API_KEY_ENV` at the env var
+holding the z.ai key.
 Invalid combinations (unknown mode, unsupported provider, missing upstream key
 env, `off`+shared) raise `agent_obs.proxy.ConfigError` at SDK construction —
 fail-fast, before any traffic is proxied.

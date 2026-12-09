@@ -153,6 +153,8 @@ class ProxyConfig:
     upstream_provider: str = "openai"
     upstream_base_url: str = _DEFAULT_BASE_URL
     upstream_api_key_env: str = "OPENAI_API_KEY"
+    default_model: str = ""
+    inbound_api_key: str = ""
     request_timeout_seconds: float = 120.0
     upstream_timeout_seconds: float = 5.0
     stream_timeout_seconds: float = 10.0
@@ -281,6 +283,12 @@ class ProxyConfig:
                     "OPENAI_API_KEY",
                 )
             ),
+            default_model=str(
+                pick("default_model", "AGENT_OBS_PROXY_DEFAULT_MODEL", "")
+            ).strip(),
+            inbound_api_key=str(
+                pick("inbound_api_key", "AGENT_OBS_PROXY_INBOUND_API_KEY", "")
+            ).strip(),
             request_timeout_seconds=_parse_float(
                 pick(
                     "request_timeout_seconds",

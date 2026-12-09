@@ -30,6 +30,9 @@ _PROXY_ENV_VARS = (
     "AGENT_OBS_PROXY_UPSTREAM_PROVIDER",
     "AGENT_OBS_PROXY_UPSTREAM_BASE_URL",
     "AGENT_OBS_PROXY_UPSTREAM_API_KEY_ENV",
+    "AGENT_OBS_PROXY_DEFAULT_MODEL",
+    "AGENT_OBS_PROXY_INBOUND_API_KEY",
+    "SCANNER_LLM_API_KEY",
     "AGENT_OBS_PROXY_REQUEST_TIMEOUT_SECONDS",
     "AGENT_OBS_PROXY_UPSTREAM_TIMEOUT_SECONDS",
     "AGENT_OBS_PROXY_STREAM_TIMEOUT_SECONDS",
@@ -108,6 +111,31 @@ class TestProxyConfigLoading:
         cfg = load_proxy_config()
         assert cfg.listen_host == "0.0.0.0"
         assert cfg.listen_port == 9001
+
+    def test_default_model_and_inbound_key_defaults(self):
+        cfg = load_proxy_config()
+        assert cfg.default_model == ""
+        assert cfg.inbound_api_key == ""
+
+    def test_zai_settings_from_env(self, monkeypatch):
+        monkeypatch.setenv("AGENT_OBS_PROXY_MODE", "on")
+        monkeypatch.setenv("AGENT_OBS_PROXY_HOST", "0.0.0.0")
+        monkeypatch.setenv("AGENT_OBS_PROXY_PORT", "8000")
+        monkeypatch.setenv(
+            "AGENT_OBS_PROXY_UPSTREAM_BASE_URL", "https://api.z.ai/api/paas/v4"
+        )
+        monkeypatch.setenv("AGENT_OBS_PROXY_UPSTREAM_API_KEY_ENV", "SCANNER_LLM_API_KEY")
+        monkeypatch.setenv("SCANNER_LLM_API_KEY", "zai-test-key")
+        monkeypatch.setenv("AGENT_OBS_PROXY_DEFAULT_MODEL", "glm-4.5-flash")
+        monkeypatch.setenv("AGENT_OBS_PROXY_INBOUND_API_KEY", "dev-key-12345")
+        cfg = load_proxy_config()
+        assert cfg.enabled is True
+        assert cfg.listen_host == "0.0.0.0"
+        assert cfg.listen_port == 8000
+        assert cfg.upstream_base_url == "https://api.z.ai/api/paas/v4"
+        assert cfg.upstream_api_key_env == "SCANNER_LLM_API_KEY"
+        assert cfg.default_model == "glm-4.5-flash"
+        assert cfg.inbound_api_key == "dev-key-12345"
 
     def test_log_bodies_env(self, monkeypatch):
         monkeypatch.setenv("AGENT_OBS_PROXY_LOG_BODIES", "false")

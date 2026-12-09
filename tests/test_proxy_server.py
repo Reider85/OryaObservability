@@ -85,6 +85,9 @@ _PROXY_ENV_VARS = [
     "AGENT_OBS_PROXY_UPSTREAM_PROVIDER",
     "AGENT_OBS_PROXY_UPSTREAM_BASE_URL",
     "AGENT_OBS_PROXY_UPSTREAM_API_KEY_ENV",
+    "AGENT_OBS_PROXY_DEFAULT_MODEL",
+    "AGENT_OBS_PROXY_INBOUND_API_KEY",
+    "SCANNER_LLM_API_KEY",
     "AGENT_OBS_PROXY_REQUEST_TIMEOUT_SECONDS",
     "AGENT_OBS_PROXY_UPSTREAM_TIMEOUT_SECONDS",
     "AGENT_OBS_PROXY_STREAM_TIMEOUT_SECONDS",
@@ -1046,3 +1049,89 @@ class TestSpanEnrichment:
         # Structured attributes are independent of sampling.
         assert span.attributes["llm.input_messages_count"] == 1
         assert span.attributes["llm.output_messages_count"] == 1
+
+
+class TestZaiCompatibility:
+    def _proxy(self, sdk, monkeypatch, **overrides) -> LLMProxyServer:
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-upstream-secret")
+        fields = {
+            "mode": "on",
+            "enabled": True,
+            "upstream_base_url": "https://api.openai.com/v1",
+            "upstream_api_key_env": "OPENAI_API_KEY",
+        }
+        fields.update(overrides)
+        return LLMProxyServer(ProxyConfig(**fields), sdk=sdk)
+
+    async def test_v1_alias_forwards_and_spans(self, sdk, monkeypatch):
+        proxy = self._proxy(sdk, monkeypatch)
+        with respx.mock:
+            route = respx.post(UPSTREAM).mock(
+                return_value=httpx.Response(200, json={"ok": True})
+            )
+            async with client_for(proxy) as client:
+                resp = await client.post("/v1/chat/completions", json=chat_body())
+        assert resp.status_code == 200
+        assert route.called
+        assert len(proxy_spans(sdk)) == 1
+
+    async def test_inbound_api_key_required(self, sdk, monkeypatch):
+        proxy = self._proxy(sdk, monkeypatch, inbound_api_key="dev-key-12345")
+        with respx.mock:
+            respx.post(UPSTREAM).mock(
+                return_value=httpx.Response(200, json={"ok": True})
+            )
+            async with client_for(proxy) as client:
+                missing = await client.post("/v1/chat/completions", json=chat_body())
+                wrong = await client.post(
+                    "/v1/chat/completions",
+                    json=chat_body(),
+                    headers={"Authorization": "Bearer nope"},
+                )
+                ok = await client.post(
+                    "/v1/chat/completions",
+                    json=chat_body(),
+                    headers={"Authorization": "Bearer dev-key-12345"},
+                )
+        assert missing.status_code == 401
+        assert missing.headers["www-authenticate"] == "Bearer"
+        assert wrong.status_code == 401
+        assert ok.status_code == 200
+
+    async def test_default_model_injected_and_explicit_preserved(self, sdk, monkeypatch):
+        proxy = self._proxy(sdk, monkeypatch, default_model="glm-4.5-flash")
+        with respx.mock:
+            route = respx.post(UPSTREAM).mock(
+                return_value=httpx.Response(200, json={"ok": True})
+            )
+            async with client_for(proxy) as client:
+                await client.post(
+                    "/v1/chat/completions",
+                    json={"messages": [{"role": "user", "content": "hello"}]},
+                )
+                await client.post(
+                    "/v1/chat/completions", json=chat_body(model="gpt-4o")
+                )
+        models = [json.loads(call.request.content)["model"] for call in route.calls]
+        assert models == ["glm-4.5-flash", "gpt-4o"]
+        spans = proxy_spans(sdk)
+        assert [s.attributes["llm.model"] for s in spans] == models
+
+    async def test_zai_upstream_path_and_key(self, sdk, monkeypatch):
+        zai_url = "https://api.z.ai/api/paas/v4/chat/completions"
+        proxy = self._proxy(
+            sdk, monkeypatch, upstream_base_url="https://api.z.ai/api/paas/v4"
+        )
+        with respx.mock:
+            route = respx.post(zai_url).mock(
+                return_value=httpx.Response(200, json={"ok": True})
+            )
+            async with client_for(proxy) as client:
+                resp = await client.post(
+                    "/v1/chat/completions", json=chat_body(model="glm-4.5-flash")
+                )
+        assert resp.status_code == 200
+        assert route.called
+        assert (
+            route.calls[0].request.headers["authorization"] == "Bearer sk-upstream-secret"
+        )

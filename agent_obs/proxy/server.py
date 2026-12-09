@@ -30,6 +30,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 from collections.abc import AsyncIterator, Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -209,9 +210,14 @@ class LLMProxyServer:
 
         self.app = FastAPI(title="OryaObservability LLM Proxy")
         
-        # Add main proxy route
+        # Add main proxy route and the OpenAI-compatible alias
         self.app.add_api_route(
             "/llm/v1/chat/completions",
+            self.chat_completions,
+            methods=["POST"],
+        )
+        self.app.add_api_route(
+            "/v1/chat/completions",
             self.chat_completions,
             methods=["POST"],
         )
@@ -649,12 +655,28 @@ class LLMProxyServer:
     # ------------------------------------------------------------------
 
     async def chat_completions(self, request: Request) -> Response:
-        """POST /llm/v1/chat/completions — forward, intercept, span, respond."""
+        """POST /v1/chat/completions — forward, intercept, span, respond."""
+        inbound_key = getattr(self.config, "inbound_api_key", "")
+        if inbound_key:
+            scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+            if scheme.lower() != "bearer" or not secrets.compare_digest(
+                token.strip(), inbound_key
+            ):
+                return JSONResponse(
+                    {"error": "unauthorized"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+
         start_time = _now()
         request_id = _new_ulid()
         body = await request.body()
         trace_id, user_id, tenant_id, agent_id = extract_headers(request.headers)
         parsed = _parse_body(body)
+        default_model = getattr(self.config, "default_model", "")
+        if default_model and not str(parsed.get("model") or "").strip():
+            parsed["model"] = default_model
+            body = json.dumps(parsed).encode("utf-8")
         stream = bool(parsed.get("stream")) and self.config.streaming_enabled
 
         span = self.build_proxy_span(
