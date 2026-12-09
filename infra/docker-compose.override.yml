@@ -2,5 +2,5 @@ version: '3.8'
 
 services:
   vault:
-    ports:
+    ports: !override
       - "8201:8200"  # Remap to avoid collision with foreign llm-vault on 8200

@@ -124,6 +124,97 @@ function Update-EnvFile {
     $content | Set-Content $EnvFile
 }
 
+function Invoke-DockerCapture {
+    param(
+        [Parameter(Mandatory = $true)]
+        [string[]]$DockerArgs
+    )
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $output = & docker @DockerArgs 2>$null
+        $exitCode = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    return [pscustomobject]@{ Output = @($output); ExitCode = $exitCode }
+}
+
+function Test-ComposeHostPortsFree {
+    $configResult = Invoke-DockerCapture -DockerArgs @('compose', '-f', $ComposeFile, '-f', $OverrideFile, '--env-file', $EnvFile, 'config', '--format', 'json')
+    if ($configResult.ExitCode -ne 0) {
+        Write-Host '  [WARN] Could not resolve compose ports; skipping port preflight.' -ForegroundColor Yellow
+        return $true
+    }
+    try {
+        $config = $configResult.Output | ConvertFrom-Json
+    }
+    catch {
+        Write-Host '  [WARN] Could not parse compose ports; skipping port preflight.' -ForegroundColor Yellow
+        return $true
+    }
+
+    $ports = @{}
+    if ($config.services) {
+        foreach ($service in $config.services.PSObject.Properties) {
+            $portProperty = $service.Value.PSObject.Properties['ports']
+            if (-not $portProperty) { continue }
+            foreach ($mapping in @($portProperty.Value)) {
+                $publishedProperty = if ($mapping) { $mapping.PSObject.Properties['published'] } else { $null }
+                if (-not $publishedProperty -or -not $publishedProperty.Value) { continue }
+                $hostPart = ([string]$publishedProperty.Value -split ':')[-1]
+                foreach ($rangePart in ($hostPart -split '-')) {
+                    if ($rangePart -match '^\d+$') { $ports[[int]$rangePart] = $true }
+                }
+            }
+        }
+    }
+    if ($ports.Count -eq 0) { return $true }
+
+    $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+        Where-Object { $ports.ContainsKey([int]$_.LocalPort) })
+    if ($listeners.Count -eq 0) {
+        Write-Host '  [OK] No host-port conflicts detected.' -ForegroundColor Green
+        return $true
+    }
+
+    $containerRows = (Invoke-DockerCapture -DockerArgs @('ps', '--format', '{{.Names}}|{{.Ports}}')).Output
+    $seen = @{}
+    $conflicts = @()
+    foreach ($listener in $listeners) {
+        $port = [int]$listener.LocalPort
+        if ($seen.ContainsKey($port)) { continue }
+        $seen[$port] = $true
+
+        $matching = @($containerRows | Where-Object { $_ -match ":$port->" })
+        $foreign = @($matching | Where-Object { $_ -notmatch '^orya-observability-' })
+        if ($matching.Count -gt 0 -and $foreign.Count -eq 0) { continue }
+
+        $names = @($foreign | ForEach-Object { ($_ -split '\|', 2)[0] })
+        $proc = Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue
+        $owner = if ($names.Count -gt 0) {
+            $names -join ', '
+        } elseif ($proc) {
+            "$($proc.ProcessName) (PID $($listener.OwningProcess))"
+        } else {
+            "PID $($listener.OwningProcess)"
+        }
+        $conflicts += [pscustomobject]@{ Port = $port; Owner = $owner }
+    }
+
+    if ($conflicts.Count -eq 0) {
+        Write-Host '  [OK] No host-port conflicts detected.' -ForegroundColor Green
+        return $true
+    }
+
+    foreach ($conflict in $conflicts) {
+        Write-Host "  [BLOCK] Host port $($conflict.Port) is already in use by $($conflict.Owner)" -ForegroundColor Red
+    }
+    Write-Host '  Stop the owning container/process and re-run start-all.ps1.' -ForegroundColor Yellow
+    return $false
+}
+
 # ---------------------------------------------------------------------------
 # Pre-flight checks
 # ---------------------------------------------------------------------------
@@ -172,6 +263,15 @@ foreach ($placeholder in $placeholders) {
         $msg = "[WARN] " + $key + " has placeholder value - " + $desc
         Write-Host $msg -ForegroundColor Yellow
     }
+}
+
+# ---------------------------------------------------------------------------
+# Host port preflight
+# ---------------------------------------------------------------------------
+
+Write-Header 'Checking host ports'
+if (-not (Test-ComposeHostPortsFree)) {
+    exit 1
 }
 
 # ---------------------------------------------------------------------------
