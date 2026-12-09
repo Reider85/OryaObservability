@@ -62,7 +62,7 @@ function Wait-ForServiceHealth {
     
     while ((Get-Date) -lt $deadline) {
         # Parse docker compose ps output line by line for PS 5.1 compatibility
-        $raw = docker compose -f $ComposeFile -f $OverrideFile ps --format json 2>$null
+        $raw = (Invoke-DockerCapture -DockerArgs @('compose', '-f', $ComposeFile, '-f', $OverrideFile, 'ps', '--format', 'json')).Output
         $status = $raw | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.Service -eq $Service }
         
         if ($status) {
