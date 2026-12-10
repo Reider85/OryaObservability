@@ -113,6 +113,23 @@ class TestOtlpConversion:
         assert "gen_ai.usage.cost" in keys
         assert "gen_ai.usage.input_tokens" in keys
 
+    def test_proxy_span_maps_as_generation_client(self) -> None:
+        span = _make_span(
+            name="llm.proxy.call:gpt-4o",
+            span_type=SpanType.LLM_PROXY_CALL,
+            attributes={
+                "llm.model": "gpt-4o",
+                "cost.usd": 0.005,
+                "tokens.input": 100,
+            },
+        )
+        otlp_span = _batch_to_otlp([span])["resourceSpans"][0]["scopeSpans"][0]["spans"][0]
+        assert otlp_span["kind"] == 3  # CLIENT
+        attrs = {a["key"]: a["value"] for a in otlp_span["attributes"]}
+        assert attrs["gen_ai.operation.name"]["stringValue"] == "chat"
+        assert attrs["gen_ai.request.model"]["stringValue"] == "gpt-4o"
+        assert attrs["gen_ai.usage.cost"]["doubleValue"] == 0.005
+
     def test_span_events_mirrored_to_attribute(self) -> None:
         span = _make_span()
         span.add_event("llm.call.started")

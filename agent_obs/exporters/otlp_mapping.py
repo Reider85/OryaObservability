@@ -40,6 +40,7 @@ USAGE_CONVENTION_MAP: dict[str, str] = {
 SEMCONV_TYPE_MAP: dict[SpanType, dict[str, str | None]] = {
     SpanType.AGENT_LOOP: {"openinference.span.kind": None},
     SpanType.LLM_CALL: {"gen_ai.operation.name": None},
+    SpanType.LLM_PROXY_CALL: {"gen_ai.operation.name": None},
     SpanType.TOOL_CALL: {"gen_ai.tool.name": "tool.name"},
 }
 
@@ -152,7 +153,7 @@ def enrich_semconv_attributes(
             value = _LLM_GEN_AI_OPERATION
         _add(convention, value)
 
-    if span.span_type == SpanType.LLM_CALL:
+    if span.span_type in (SpanType.LLM_CALL, SpanType.LLM_PROXY_CALL):
         for source, convention in ALIAS_CONVENTION_MAP.items():
             value = span_attrs.get(source)
             if value is not None:

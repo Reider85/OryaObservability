@@ -55,6 +55,12 @@ from agent_obs.metrics import (
     worker_task_restart_total,
     obs_export_latency_seconds,
     obs_stack_health,
+    exporter_latency_seconds,
+    exporter_success_rate,
+    exporter_data_loss_total,
+    observability_cpu_usage,
+    observability_memory_usage_bytes,
+    observability_disk_usage_bytes,
 )
 
 # Global references to PP11 metrics for use in _record_aggregation_metrics
@@ -1468,51 +1474,55 @@ class ObservabilitySDK:
                 try:
                     span = self._ring_buffer.get_nowait()
                     batch.append(span)
-                    
+
                     # PP51: Update dequeue metrics
                     current_time = _now()
                     self._last_dequeue_time = current_time
                     self._dequeue_count += 1
                     self._update_worker_metrics(span.context.agent_id)
-                    
+
                 except asyncio.QueueEmpty:
                     break
 
-# PP51: Track export latency and exporter health
-                export_start_time = _now()
-                successful_exports = 0
-                failed_exports = 0
-                
-                for exp in self._exporters:
-                    exporter_name = exp.__class__.__name__.lower().replace('exporter', '')
-                    try:
-                        await exp.export(batch)
-                        successful_exports += 1
-                        
-                        # PP51: Track successful export latency
-                        export_latency = _now() - export_start_time
-                        obs_export_latency_seconds.labels(agent_id=span.context.agent_id if batch else "unknown", exporter=exporter_name).observe(export_latency)
-                        
-                    except Exception as e:
-                        failed_exports += 1
-                        logger.exception(f"Exporter {exporter_name} failed for batch: {e}")
-                        
-                        # PP51: Track export failure
-                        export_latency = _now() - export_start_time
-                        obs_export_latency_seconds.labels(agent_id=span.context.agent_id if batch else "unknown", exporter=exporter_name).observe(export_latency)
-                        
-                        # PP51: Track data loss
-                        exporter_data_loss_total.labels(exporter=exporter_name, reason="export_failure").inc(len(batch))
-                
-                # PP51: Update exporter success rate
-                total_exports = len(self._exporters)
-                if total_exports > 0:
-                    success_rate = successful_exports / total_exports
-                    if batch:
-                        agent_id = batch[0].context.agent_id
-                        for exp in self._exporters:
-                            exporter_name = exp.__class__.__name__.lower().replace('exporter', '')
-                            exporter_success_rate.labels(exporter=exporter_name).set(success_rate)
+            # PP51: Track export latency and exporter health.  This must run
+            # after the drain window, not inside it: a QueueEmpty break used to
+            # skip the export entirely and silently drop the batch.
+            export_start_time = _now()
+            successful_exports = 0
+            failed_exports = 0
+            agent_id = batch[0].context.agent_id if batch else "unknown"
+
+            for exp in self._exporters:
+                exporter_name = exp.__class__.__name__.lower().replace('exporter', '')
+                try:
+                    await exp.export(batch)
+                    successful_exports += 1
+
+                    # PP51: Track successful export latency
+                    export_latency = _now() - export_start_time
+                    exporter_latency_seconds.labels(exporter=exporter_name).observe(export_latency)
+                    obs_export_latency_seconds.labels(agent_id=agent_id).observe(export_latency)
+
+                except Exception as e:
+                    failed_exports += 1
+                    logger.exception(f"Exporter {exporter_name} failed for batch: {e}")
+
+                    # PP51: Track export failure
+                    export_latency = _now() - export_start_time
+                    exporter_latency_seconds.labels(exporter=exporter_name).observe(export_latency)
+                    obs_export_latency_seconds.labels(agent_id=agent_id).observe(export_latency)
+
+                    # PP51: Track data loss
+                    exporter_data_loss_total.labels(exporter=exporter_name, reason="export_failure").inc(len(batch))
+
+            # PP51: Update exporter success rate
+            total_exports = len(self._exporters)
+            if total_exports > 0:
+                success_rate = successful_exports / total_exports
+                if batch:
+                    for exp in self._exporters:
+                        exporter_name = exp.__class__.__name__.lower().replace('exporter', '')
+                        exporter_success_rate.labels(exporter=exporter_name).set(success_rate)
 
             # PP51: Check worker health and update system resources
             self._check_worker_health()

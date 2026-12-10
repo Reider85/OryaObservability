@@ -41,9 +41,10 @@ from agent_obs.observability import Span, SpanType
 logger = logging.getLogger(__name__)
 
 _SPAN_KIND_MAP = {
-    SpanType.AGENT_LOOP: 1,   # INTERNAL
-    SpanType.LLM_CALL: 3,     # CLIENT
-    SpanType.TOOL_CALL: 3,    # CLIENT
+    SpanType.AGENT_LOOP: 1,        # INTERNAL
+    SpanType.LLM_CALL: 3,          # CLIENT
+    SpanType.LLM_PROXY_CALL: 3,    # CLIENT (LLM proxy span, PP40)
+    SpanType.TOOL_CALL: 3,         # CLIENT
 }
 
 _STATUS_CODE_MAP = {

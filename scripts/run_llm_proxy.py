@@ -5,10 +5,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import logging
 import os
 from pathlib import Path
 
+from agent_obs.exporters.langfuse_exporter import LangfuseExporter
 from agent_obs.observability import ObservabilitySDK
+
+logger = logging.getLogger(__name__)
 
 
 def load_env(path: Path) -> None:
@@ -25,8 +29,20 @@ def load_env(path: Path) -> None:
 
 
 async def serve() -> None:
-    async with ObservabilitySDK([], config={}):
-        await asyncio.Event().wait()
+    exporter = LangfuseExporter.from_env()
+    metrics_raw = os.environ.get("AGENT_OBS_METRICS_PORT", "").strip()
+    metrics_port = int(metrics_raw) if metrics_raw else None
+    sdk = ObservabilitySDK([exporter], config={}, metrics_port=metrics_port)
+    try:
+        async with sdk:
+            await asyncio.Event().wait()
+    finally:
+        close = getattr(exporter, "close", None)
+        if close is not None:
+            try:
+                await close()
+            except Exception:  # pragma: no cover - best-effort teardown
+                logger.warning("Exporter close failed", exc_info=True)
 
 
 def main() -> None:
@@ -38,6 +54,10 @@ def main() -> None:
     )
     args = parser.parse_args()
     load_env(Path(args.env_file))
+    logging.basicConfig(
+        level=os.environ.get("AGENT_OBS_LOG_LEVEL", "INFO").upper(),
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
     try:
         asyncio.run(serve())
     except KeyboardInterrupt:
