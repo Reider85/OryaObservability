@@ -47,7 +47,8 @@ import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from agent_obs.drift.threshold import (  # noqa: E402
+from agent_obs.drift._execute import execute_clickhouse
+from agent_obs.drift.threshold import (
     DEFAULT_HISTORY_WINDOW_DAYS,
     DEFAULT_KL_THRESHOLD,
     DEFAULT_PERCENTILE,
@@ -57,7 +58,7 @@ from agent_obs.drift.threshold import (  # noqa: E402
     load_thresholds,
     save_thresholds,
 )
-from agent_obs.metrics import (  # noqa: E402
+from agent_obs.metrics import (
     drift_calibration_runs_total,
     drift_sanity_check_total,
     drift_threshold_calibrated_at,
@@ -185,8 +186,8 @@ async def _fetch_kl_history(
     hot_store: Any, agent_id: str, since: float
 ) -> list[tuple[float, float]]:
     """Return ``[(kl_score, eval_timestamp), ...]`` over the window."""
-    rows = await hot_store._execute_clickhouse(
-        _KL_HISTORY_QUERY, {"agent_id": agent_id, "since": since}
+    rows = await execute_clickhouse(
+        hot_store, _KL_HISTORY_QUERY, {"agent_id": agent_id, "since": since}
     )
     result: list[tuple[float, float]] = []
     for row in rows or []:
@@ -202,8 +203,8 @@ async def _fetch_known_good_runs(
     hot_store: Any, agent_id: str, limit: int
 ) -> list[float]:
     """Return KL scores for the most recent non-drift, non-skip runs."""
-    rows = await hot_store._execute_clickhouse(
-        _GOOD_RUNS_QUERY, {"agent_id": agent_id, "limit": limit}
+    rows = await execute_clickhouse(
+        hot_store, _GOOD_RUNS_QUERY, {"agent_id": agent_id, "limit": limit}
     )
     return [float(row[0]) for row in (rows or []) if row and row[0] is not None]
 
@@ -211,8 +212,8 @@ async def _fetch_known_good_runs(
 async def discover_agents(hot_store: Any, window_days: int) -> list[str]:
     """List agents with drift history inside the calibration window."""
     since = time.time() - (window_days * 86400)
-    rows = await hot_store._execute_clickhouse(
-        _KNOWN_AGENTS_QUERY, {"since": since}
+    rows = await execute_clickhouse(
+        hot_store, _KNOWN_AGENTS_QUERY, {"since": since}
     )
     return [str(row[0]) for row in (rows or []) if row and row[0]]
 

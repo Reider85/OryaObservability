@@ -1,10 +1,12 @@
 """Span aggregation for micro-spans into aggregated spans with events."""
 
+from __future__ import annotations
+
 import time
 from dataclasses import dataclass, field
 from typing import Optional
 
-from agent_obs.observability import Span
+from agent_obs.observability import Span, SpanContext
 
 
 @dataclass
@@ -37,7 +39,7 @@ class SpanAggregate:
         Args:
             context: SpanContext for the aggregate (trace_id, agent_id, etc.)
         """
-        from agent_obs.observability import Span, SpanType, Event, _to_iso8601
+        from agent_obs.observability import Event, Span, SpanType, _to_iso8601
 
         # Build events with sorted timestamps and ISO format
         events = []

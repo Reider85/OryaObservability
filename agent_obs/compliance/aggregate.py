@@ -10,6 +10,7 @@ from typing import Any, List, Optional
 
 from prometheus_client import Counter, Gauge, Histogram
 
+from agent_obs._asyncutil import maybe_await
 from agent_obs.compliance.catalog import ComplianceRow
 from agent_obs.storage.maintenance import run_cron_job_async
 from agent_obs.storage.warm import WarmStore
@@ -76,7 +77,7 @@ async def aggregate_compliance_catalog(
         if hot_store is not None:
             try:
                 # Get all hot tier rows for last_seen sync
-                hot_rows = await hot_store.get_compliance_catalog_all()
+                hot_rows = await maybe_await(hot_store.get_compliance_catalog_all())
                 if hot_rows:
                     # Update warm catalog with GREATEST(last_seen) from hot tier
                     last_seen_updated_count = await warm_store.update_compliance_last_seen_from_hot(hot_rows)
@@ -148,7 +149,7 @@ async def _compliance_aggregation_job() -> ComplianceAggregationResult:
     finally:
         await warm_store.close()
         if hot_store is not None:
-            await hot_store.close()
+            await maybe_await(hot_store.close())
 
 
 # Register the job in scheduler (will be imported by scheduler.py)

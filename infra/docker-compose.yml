@@ -135,11 +135,15 @@ services:
       # compose-provisioned `clickhouse` account has no CREATE USER grant.
       - ./storage/observability_user.xml:/etc/clickhouse-server/users.d/observability_user.xml:ro
     healthcheck:
+      # Cold start on an existing volume loads metadata + statistics for
+      # Langfuse's `default` DB and can take ~3 min. A short budget makes
+      # Compose declare ClickHouse dead and abort the whole stack, leaving
+      # clickhouse-init/langfuse/etc. unstarted. Budget ≈ 180s + 30×(10s+5s).
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 20
-      start_period: 10s
+      retries: 30
+      start_period: 180s
     ports:
       - "8123:8123"  # HTTP — host tools / DoD verification
       # Native TCP on a free host port. Host :9000 is commonly occupied by an
@@ -170,6 +174,9 @@ services:
       CLICKHOUSE_USER: ${CLICKHOUSE_USER:-clickhouse}
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-clickhouse}
       DDL_PATH: /init/clickhouse_ddl.sql
+      # Non-HA stack has no Keeper, so apply the sharded DDL per node instead
+      # of via ON CLUSTER (which fails with NO_ELEMENTS_IN_CONFIG).
+      CLICKHOUSE_DDL_MODE: local
     volumes:
       - ./storage/clickhouse_ddl_sharded.sql:/init/clickhouse_ddl.sql:ro
       - ./storage/clickhouse_init.sh:/init/clickhouse_init.sh:ro
@@ -199,11 +206,13 @@ services:
       # compose-provisioned `clickhouse` account has no CREATE USER grant.
       - ./storage/observability_user.xml:/etc/clickhouse-server/users.d/observability_user.xml:ro
     healthcheck:
+      # See `clickhouse` above: cold start on an existing volume can exceed a
+      # minute, so the healthcheck budget must be generous or Compose aborts.
       test: ["CMD-SHELL", "wget --no-verbose --tries=1 --spider http://localhost:8123/ping || exit 1"]
-      interval: 5s
+      interval: 10s
       timeout: 5s
-      retries: 20
-      start_period: 10s
+      retries: 30
+      start_period: 180s
     ports:
       - "8124:8123"  # HTTP — host tools / DoD verification (separate from shard 1)
       # Native TCP on a free host port. Host :9000 is commonly occupied by an
@@ -289,7 +298,9 @@ services:
     environment:
       <<: *langfuse-env
     healthcheck:
-      test: ["CMD", "python", "-c", "import sys; sys.exit(0 if sys.stdin.fileno() != -1 else 1)"]
+      # The worker is a Node image (no `python`); its HTTP server listens on
+      # :3030 at the container hostname. `/` returns 200 when it is up.
+      test: ["CMD", "node", "-e", "fetch('http://'+process.env.HOSTNAME+':3030/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -517,7 +528,10 @@ services:
       eval-redis:
         condition: service_healthy
     environment:
-      EVAL_REDIS_URL: redis://eval-redis:6379/1
+      # eval-redis is auth-protected (--requirepass); the worker URL must carry
+      # the password or rq fails with "HELLO must be called with the client
+      # already authenticated".
+      EVAL_REDIS_URL: redis://:${EVAL_REDIS_AUTH:-eval-redis-secret}@eval-redis:6379/1
       EVAL_QUEUE_NAME: eval-queue
       EVAL_WORKER_CONCURRENCY: 4
       LLM_JUDGE_MODEL: gpt-4o-mini
@@ -528,12 +542,17 @@ services:
       PYTHONPATH: /app
     volumes:
       - ../:/app:ro
-    command: >
-      sh -c "python -m http.server 8777 --bind 0.0.0.0 & 
-             python -m rq worker eval-queue-incident eval-queue \
-             --url redis://eval-redis:6379/1 \
-             --worker-class 'rq.worker.SimpleWorker' \
-             --name eval-worker-1"
+    # `rq` is a console script (`rq worker ...`); `python -m rq` does not exist.
+    # The old folded `sh -c "..."` also broke the flags onto separate shell
+    # lines. No --name: both replicas (scale: 2) would share one worker name.
+    command:
+      - /bin/sh
+      - -c
+      - >-
+        python -m http.server 8777 --bind 0.0.0.0 &
+        exec rq worker eval-queue-incident eval-queue
+        --url "$$EVAL_REDIS_URL"
+        --worker-class rq.worker.SimpleWorker
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8777', timeout=3).status == 200 else 1)"]
       interval: 30s
@@ -631,6 +650,10 @@ services:
       # falls back from LLM_JUDGE_API_KEY to OPENAI_API_KEY.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       LLM_JUDGE_API_KEY: ${LLM_JUDGE_API_KEY:-}
+      # PC26 calibration writes the thresholds file; the repo mount is :ro, so
+      # point calibration + detection at a writable path (drift_history in
+      # ClickHouse is the source of truth — the file is just a fast cache).
+      AGENT_OBS_CRON_DRIFT_THRESHOLDS_PATH: /tmp/drift_thresholds.yaml
     volumes:
       - ../:/app:ro
     ports:
@@ -651,17 +674,21 @@ services:
   alertmanager:
     image: prom/alertmanager:latest
     restart: unless-stopped
+    # prom/alertmanager sets ENTRYPOINT=/bin/alertmanager, so a `command:` of
+    # `sh -c ...` becomes `/bin/alertmanager sh -c ...` ("unexpected sh"). The
+    # image also has no `envsubst`, so render-config.sh substitutes with sed.
+    entrypoint: ["/bin/sh", "/etc/alertmanager/render-config.sh"]
     environment:
       SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-https://hooks.slack.com/services/placeholder}
       SLACK_CHANNEL: "${SLACK_CHANNEL:-#test-drift}"
+      # Non-empty placeholders: Alertmanager refuses to load a webhook/PD
+      # receiver with an empty url/service_key ("one of url or url_file must
+      # be configured"). These fire only when the page/ticket routes match.
+      PAGERDUTY_SERVICE_KEY: ${PAGERDUTY_SERVICE_KEY:-unconfigured}
+      JIRA_WEBHOOK_URL: ${JIRA_WEBHOOK_URL:-http://localhost:9/jira-unconfigured}
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml.tmpl:ro
-    command:
-      - sh
-      - -c
-      - |
-        envsubst '${SLACK_WEBHOOK_URL} ${SLACK_CHANNEL}' < /etc/alertmanager/alertmanager.yml.tmpl > /tmp/alertmanager.yml
-        exec alertmanager --config.file=/tmp/alertmanager.yml --storage.path=/alertmanager
+      - ./alertmanager/render-config.sh:/etc/alertmanager/render-config.sh:ro
     ports:
       - "9093:9093"
 
@@ -692,8 +719,11 @@ services:
   compliance-ui:
     image: python:3.11-slim
     restart: unless-stopped
+    # The repo is bind-mounted at /app, so `pip install -e .` must run there
+    # (without working_dir it ran at `/` and failed with "file:///").
+    working_dir: /app
     command: >
-      sh -c "pip install -e .[api] asyncpg pandas && python -m agent_obs.compliance.ui"
+      sh -c "pip install -e .[api] asyncpg && python -m agent_obs.compliance.ui"
     environment:
       - COMPLIANCE_UI_HOST=0.0.0.0
       - COMPLIANCE_UI_PORT=8088

@@ -8,6 +8,7 @@ import logging
 import time
 from typing import TYPE_CHECKING, Any
 
+from agent_obs.drift._execute import execute_clickhouse
 from agent_obs.drift.explainability import DriftAlert, DriftExplainer
 from agent_obs.drift.kl_divergence import compute_kl_from_embeddings
 from agent_obs.drift.models import DriftReport
@@ -262,7 +263,7 @@ class DriftDetector:
         """
 
         try:
-            results = await self.hotstore._execute_clickhouse(query, {
+            results = await execute_clickhouse(self.hotstore, query, {
                 "agent_id": agent_id,
                 "baseline_start": baseline_start,
                 "baseline_end": baseline_end
@@ -308,7 +309,7 @@ class DriftDetector:
         """
 
         try:
-            results = await self.hotstore._execute_clickhouse(query, {
+            results = await execute_clickhouse(self.hotstore, query, {
                 "agent_id": agent_id,
                 "last_window_start": last_window_start
             })

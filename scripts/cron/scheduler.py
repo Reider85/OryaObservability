@@ -31,6 +31,12 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Awaitable, Callable
 
+from agent_obs._asyncutil import maybe_await
+from agent_obs.compliance.aggregate import aggregate_compliance_catalog
+from agent_obs.compliance.migrate_hot_to_warm import (
+    ComplianceHotToWarmResult,
+    migrate_compliance_catalog_hot_to_warm,
+)
 from agent_obs.storage.maintenance import (
     DEFAULT_AUDIT_RETENTION_DAYS,
     DEFAULT_BATCH_SIZE,
@@ -44,9 +50,9 @@ from agent_obs.storage.maintenance import (
     JOB_CLEANUP_VAULT,
     JOB_DRIFT_DETECTION,
     JOB_EXPORT_EMBEDDINGS,
+    JOB_MIGRATE_COMPLIANCE_CATALOG_HOT_TO_WARM,
     JOB_MIGRATE_SPANS,
     JOB_MIGRATE_TRACES,
-    JOB_MIGRATE_COMPLIANCE_CATALOG_HOT_TO_WARM,
     JOB_NIGHTLY_GOLDEN_EVAL,
     archive_expired_audit_events,
     build_cold_store,
@@ -59,12 +65,6 @@ from agent_obs.storage.maintenance import (
     migrate_traces_to_cold,
     run_cron_job,
     run_cron_job_async,
-)
-
-from agent_obs.compliance.aggregate import aggregate_compliance_catalog
-from agent_obs.compliance.migrate_hot_to_warm import (
-    ComplianceHotToWarmResult,
-    migrate_compliance_catalog_hot_to_warm,
 )
 
 logging.basicConfig(
@@ -366,7 +366,7 @@ def _cold_migration_job() -> Awaitable[Any]:
             )
         finally:
             await warm.close()
-            await cold.close()
+            await maybe_await(cold.close())
 
     return _runner()
 
@@ -380,6 +380,7 @@ def _drift_job() -> Awaitable[Any]:
     still honoured for operators who need to pin a value.
     """
     from agent_obs.drift import DriftDetector
+    from agent_obs.drift.threshold import DEFAULT_THRESHOLDS_PATH
     from agent_obs.storage.hot import HotStore
 
     async def _runner() -> Any:
@@ -625,15 +626,25 @@ def build_jobs() -> list[CronJob]:
 
 
 async def run_once(jobs: list[CronJob]) -> None:
-    """Run every job exactly once. Used by ``--run-once`` and on boot."""
+    """Run every job exactly once. Used by ``--run-once`` and on boot.
+
+    A single failing job must not take the scheduler down: the metrics endpoint
+    is a critical service and every failure is already logged/audited.
+    """
     for job in jobs:
-        result = await job.invoke()
-        logger.info("run-once %s -> %s", job.name, result)
+        try:
+            result = await job.invoke()
+            logger.info("run-once %s -> %s", job.name, result)
+        except Exception:
+            logger.exception("run-once %s failed", job.name)
 
 
 async def run_job(job: CronJob) -> None:
     """Execute one scheduled job."""
-    await job.invoke()
+    try:
+        await job.invoke()
+    except Exception:
+        logger.exception("job %s failed", job.name)
 
 
 async def serve(jobs: list[CronJob], port: int, run_on_boot: bool = True) -> None:

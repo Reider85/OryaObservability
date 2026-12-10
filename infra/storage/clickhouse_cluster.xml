@@ -6,12 +6,19 @@
                 <replica>
                     <host>clickhouse</host>
                     <port>9000</port>
+                    <!-- Distributed queries connect to remote shards with these
+                         credentials. Without them the server uses the `default`
+                         user, which is unauthenticated on 26.x and fails. -->
+                    <user>clickhouse</user>
+                    <password>clickhouse</password>
                 </replica>
             </shard>
             <shard>
                 <replica>
                     <host>clickhouse2</host>
                     <port>9000</port>
+                    <user>clickhouse</user>
+                    <password>clickhouse</password>
                 </replica>
             </shard>
         </observability_cluster>

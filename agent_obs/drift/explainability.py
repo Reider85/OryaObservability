@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
+from agent_obs.drift._execute import execute_clickhouse
 from agent_obs.drift.models import DriftReport
 from agent_obs.eval.base import BaseEvaluator
 from agent_obs.storage.hot import HotStore
@@ -213,7 +214,7 @@ class DriftExplainer:
         """
         
         try:
-            results = await self.hotstore._execute_clickhouse(query, {
+            results = await execute_clickhouse(self.hotstore, query, {
                 "agent_id": agent_id,
                 "centroid": baseline_centroid,
                 "last_window_start": last_window_start,
@@ -263,7 +264,7 @@ class DriftExplainer:
         """
         
         try:
-            results = await self.hotstore._execute_clickhouse(query, {
+            results = await execute_clickhouse(self.hotstore, query, {
                 "agent_id": agent_id,
                 "window_start": window_start,
                 "window_end": window_end,
@@ -330,7 +331,7 @@ class DriftExplainer:
             """
             
             try:
-                baseline_results = await self.hotstore._execute_clickhouse(baseline_query, {
+                baseline_results = await execute_clickhouse(self.hotstore, baseline_query, {
                     "agent_id": drift_report.agent_id,
                     "baseline_start": baseline_window_start,
                     "baseline_end": baseline_window_end,
@@ -438,7 +439,7 @@ class DriftExplainer:
         """
         
         try:
-            await self.hotstore._execute_clickhouse(query, explanation.to_dict())
+            await execute_clickhouse(self.hotstore, query, explanation.to_dict())
             logger.debug(f"Stored drift explanation for agent {explanation.agent_id}")
         except Exception as e:
             logger.error(f"Failed to store drift explanation: {e}")

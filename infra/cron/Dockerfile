@@ -29,10 +29,15 @@ RUN pip install --no-cache-dir \
     pyyaml \
     pyotp \
     httpx \
-    openai
+    openai \
+    openpyxl \
+    numpy
 
 # The repo is bind-mounted read-only at /app by docker-compose; copying the
 # package here as well keeps `docker build` usable without the mount.
+# openpyxl is a base package dependency (agent_obs.compliance.gdpr_export
+# imports it eagerly via the compliance package __init__), so the cron image
+# must install it explicitly — it is not part of the hand-listed toolchain.
 COPY pyproject.toml README.md ./
 COPY agent_obs/ ./agent_obs/
 COPY scripts/ ./scripts/

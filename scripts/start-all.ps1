@@ -417,7 +417,9 @@ if (-not $NoWait) {
     
     $smokeChecks = @(
         @{name='Langfuse UI'; url='http://localhost:3000/api/public/health'; critical=$true},
-        @{name='OTel HTTP'; url='http://localhost:4318/v1/traces'; critical=$true},
+        # OTLP /v1/traces is POST-only; a GET returns 405 and would fail the
+        # smoke check. Probe the collector's Prometheus endpoint instead.
+        @{name='OTel Collector'; url='http://localhost:8888/metrics'; critical=$true},
         @{name='Cron Metrics'; url='http://localhost:9777/metrics'; critical=$true},
         @{name='Sampler Status'; url='http://localhost:4321/sampler/status'; critical=$false},
         @{name='Grafana'; url='http://localhost:3001/api/health'; critical=$false},

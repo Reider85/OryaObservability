@@ -80,7 +80,7 @@ receivers:
   - name: slack
     slack_configs:
       - api_url: "${SLACK_WEBHOOK_URL}"
-        channel: "${SLACK_CHANNEL:-#test-drift}"
+        channel: "${SLACK_CHANNEL}"
         title: "{{ .CommonLabels.alertname }} ({{ .CommonLabels.severity }})"
         text: >-
           {{ range .Alerts }}
@@ -96,7 +96,7 @@ receivers:
     pagerduty_configs:
       - service_key: "${PAGERDUTY_SERVICE_KEY}"
         severity: critical
-        summary: "{{ .CommonLabels.alertname }} ({{ .CommonLabels.slo }})"
+        description: "{{ .CommonLabels.alertname }} ({{ .CommonLabels.slo }})"
 
   # PP26: Jira incoming-webhook receiver for severity="ticket" SLO burn-rate
   # alerts. Set JIRA_WEBHOOK_URL in infra/.env (e.g. a automation rule

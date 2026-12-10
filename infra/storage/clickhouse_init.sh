@@ -25,6 +25,13 @@ DDL_PATH="${DDL_PATH:-/docker-entrypoint-initdb.d/clickhouse_ddl.sql}"
 CLUSTER_CONFIG="${CLUSTER_CONFIG:-/init/cluster.xml}"
 CH_USER="${CLICKHOUSE_USER:-clickhouse}"
 CH_PASSWORD="${CLICKHOUSE_PASSWORD:-clickhouse}"
+# How to apply the DDL:
+#   cluster (default) — one issue from the primary; `ON CLUSTER` propagates
+#                       through Keeper (HA stack).
+#   local             — strip `ON CLUSTER` and apply on every node; for the
+#                       non-HA 2-shard stack, which ships no Keeper and so
+#                       rejects `ON CLUSTER` with NO_ELEMENTS_IN_CONFIG.
+DDL_MODE="${CLICKHOUSE_DDL_MODE:-cluster}"
 
 # Hosts are CLICKHOUSE_HOST..CLICKHOUSE_HOST4 (hostN/portN); unset hostN
 # slots are skipped so 2-shard and single-node stacks keep working.
@@ -86,8 +93,20 @@ done
 echo "Cluster configuration expected from mounted config.d/cluster.xml"
 client_to "${PRIMARY}" --query "SYSTEM RELOAD CONFIG" || true
 
-echo "Running DDL from ${DDL_PATH} on ${PRIMARY_HOST} (ON CLUSTER propagates)..."
-client_to "${PRIMARY}" --database=observability --multiquery < "${DDL_PATH}"
+echo "Applying DDL from ${DDL_PATH} (mode=${DDL_MODE})..."
+if [ "${DDL_MODE}" = "local" ]; then
+    # No Keeper in the non-HA stack: apply the (ON CLUSTER-stripped) DDL on
+    # each node directly. The Distributed tables reference the same cluster
+    # defined in config.d/cluster.xml, so queries still span all shards.
+    for target in "${HOSTS[@]}"; do
+        echo "--- ${target} ---"
+        client_to "${target}" --database=observability --multiquery \
+            < <(sed "s/ ON CLUSTER '[^']*'//g" "${DDL_PATH}")
+    done
+else
+    echo "Running DDL from ${DDL_PATH} on ${PRIMARY_HOST} (ON CLUSTER propagates)..."
+    client_to "${PRIMARY}" --database=observability --multiquery < "${DDL_PATH}"
+fi
 
 # PC24: verify embedding storage schema. Fails the init loudly if
 # span_embeddings is missing or spans_hot never got the response_embedding

@@ -34,16 +34,6 @@ PARTITION BY (tenant_id, toYYYYMMDD(start_time))
     TTL start_time + INTERVAL 21 DAY
     SETTINGS index_granularity = 8192;
 
--- IDEMPOTENT MIGRATION (PC24): heal existing volumes created before the
--- response_embedding column existed (CREATE TABLE IF NOT EXISTS never adds
--- columns to existing tables). Re-run via docker compose run --rm clickhouse-init.
-ALTER TABLE spans_hot_local ON CLUSTER 'observability_cluster'
-    ADD COLUMN IF NOT EXISTS response_embedding Array(Float32) DEFAULT [];
--- The Distributed table keeps its own metadata copy of the structure, so it
--- needs the ALTER too (metadata-only; local data is untouched).
-ALTER TABLE spans_hot ON CLUSTER 'observability_cluster'
-    ADD COLUMN IF NOT EXISTS response_embedding Array(Float32) DEFAULT [];
-
 -- span_embeddings_local: response embeddings for drift detection + Phoenix
 -- export (PC24 sidecar). Embeddings arrive asynchronously and no production
 -- writer emits full span rows into spans_hot, so a partial INSERT would only
@@ -126,19 +116,30 @@ SETTINGS index_granularity = 8192;
 
 -- Distributed tables for querying across shards
 CREATE TABLE IF NOT EXISTS spans_hot ON CLUSTER 'observability_cluster' AS spans_hot_local
-ENGINE = Distributed('observability_cluster', 'observability', 'spans_hot_local', tenant_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'spans_hot_local', sipHash64(tenant_id));
+
+-- IDEMPOTENT MIGRATION (PC24): heal existing volumes created before the
+-- response_embedding column existed (CREATE TABLE IF NOT EXISTS never adds
+-- columns to existing tables). Must run AFTER spans_hot exists, otherwise the
+-- ALTER aborts a fresh-volume init. Re-run via docker compose run --rm clickhouse-init.
+ALTER TABLE spans_hot_local ON CLUSTER 'observability_cluster'
+    ADD COLUMN IF NOT EXISTS response_embedding Array(Float32) DEFAULT [];
+-- The Distributed table keeps its own metadata copy of the structure, so it
+-- needs the ALTER too (metadata-only; local data is untouched).
+ALTER TABLE spans_hot ON CLUSTER 'observability_cluster'
+    ADD COLUMN IF NOT EXISTS response_embedding Array(Float32) DEFAULT [];
 
 CREATE TABLE IF NOT EXISTS span_embeddings ON CLUSTER 'observability_cluster' AS span_embeddings_local
-ENGINE = Distributed('observability_cluster', 'observability', 'span_embeddings_local', agent_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'span_embeddings_local', sipHash64(agent_id));
 
 CREATE TABLE IF NOT EXISTS eval_results_hot ON CLUSTER 'observability_cluster' AS eval_results_hot_local
-ENGINE = Distributed('observability_cluster', 'observability', 'eval_results_hot_local', tenant_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'eval_results_hot_local', sipHash64(trace_id));
 
 CREATE TABLE IF NOT EXISTS tree_summaries ON CLUSTER 'observability_cluster' AS tree_summaries_local
-ENGINE = Distributed('observability_cluster', 'observability', 'tree_summaries_local', tenant_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'tree_summaries_local', sipHash64(trace_id));
 
 CREATE TABLE IF NOT EXISTS audit_events_hot ON CLUSTER 'observability_cluster' AS audit_events_hot_local
-ENGINE = Distributed('observability_cluster', 'observability', 'audit_events_hot_local', tenant_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'audit_events_hot_local', sipHash64(audit_id));
 
 -- Create views for easier querying (using Distributed tables)
 CREATE VIEW IF NOT EXISTS spans_hot_view AS
@@ -184,7 +185,7 @@ SETTINGS index_granularity = 8192;
 
 -- PC34: Distributed compliance catalog hot table
 CREATE TABLE IF NOT EXISTS compliance_catalog_hot ON CLUSTER 'observability_cluster' AS compliance_catalog_hot_local
-ENGINE = Distributed('observability_cluster', 'observability', 'compliance_catalog_hot_local', tenant_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'compliance_catalog_hot_local', sipHash64(agent_id));
 
 -- PC34: View for easier querying of hot compliance catalog
 CREATE VIEW IF NOT EXISTS compliance_catalog_hot_view AS
@@ -265,7 +266,7 @@ TTL nightly_ts + INTERVAL 90 DAY
 SETTINGS index_granularity = 8192;
 
 CREATE TABLE IF NOT EXISTS eval_golden_results ON CLUSTER 'observability_cluster' AS eval_golden_results_local
-ENGINE = Distributed('observability_cluster', 'observability', 'eval_golden_results_local', question_id);
+ENGINE = Distributed('observability_cluster', 'observability', 'eval_golden_results_local', sipHash64(question_id));
 
 -- Grant permissions to observability user (will be created in init script)
 -- This will be executed by the init script after creating the user

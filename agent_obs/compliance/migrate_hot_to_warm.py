@@ -14,6 +14,7 @@ from typing import Any
 
 from prometheus_client import Counter, Histogram
 
+from agent_obs._asyncutil import maybe_await
 from agent_obs.storage.hot import HotStore
 from agent_obs.storage.maintenance import run_cron_job_async
 from agent_obs.storage.warm import WarmStore
@@ -78,10 +79,10 @@ async def migrate_compliance_catalog_hot_to_warm(
     for _ in range(max_batches):
         # Get hot rows for migration (all rows, not just old ones)
         # Weekly migration ensures all hot data is synchronized to warm
-        hot_rows = await hot_store.get_compliance_catalog_last_seen_cutoff(
+        hot_rows = await maybe_await(hot_store.get_compliance_catalog_last_seen_cutoff(
             cutoff=hot_cutoff,  # Get all rows (retention boundary for pruning)
             limit=batch_size
-        )
+        ))
         
         if not hot_rows:
             break
@@ -117,7 +118,7 @@ async def migrate_compliance_catalog_hot_to_warm(
         
         # Delete rows from hot tier after successful warm upsert
         # Only delete rows older than retention cutoff
-        deleted_count = await hot_store.delete_compliance_catalog_older_than(hot_cutoff)
+        deleted_count = await maybe_await(hot_store.delete_compliance_catalog_older_than(hot_cutoff))
         result.hot_rows_deleted += deleted_count
         
         if len(hot_rows) < batch_size:
@@ -157,7 +158,7 @@ async def _compliance_hot_to_warm_job() -> ComplianceHotToWarmResult:
             warm_store=warm_store,
         )
     finally:
-        await hot_store.close()
+        await maybe_await(hot_store.close())
         await warm_store.close()
 
 
