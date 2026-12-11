@@ -189,6 +189,27 @@ def classify_reason(spans: list[dict[str, Any]]) -> str:
     return "random"
 
 
+def forced_rate() -> tuple[float, str] | None:
+    """Parse ``AGENT_OBS_SAMPLER_FORCE_RATE`` (0..1) for fixed-rate debugging.
+
+    When set, the sampler keeps at this fixed rate and the adaptive policy
+    engine is disabled, so every request can be made visible while tuning the
+    stack. Unset/invalid leaves the adaptive behaviour untouched.
+    """
+    raw = (os.environ.get("AGENT_OBS_SAMPLER_FORCE_RATE") or "").strip()
+    if not raw:
+        return None
+    try:
+        rate = float(raw)
+    except ValueError:
+        logger.warning("Invalid AGENT_OBS_SAMPLER_FORCE_RATE=%r; using adaptive", raw)
+        return None
+    if not 0.0 <= rate <= 1.0:
+        logger.warning("AGENT_OBS_SAMPLER_FORCE_RATE=%r out of [0,1]; using adaptive", raw)
+        return None
+    return rate, "forced"
+
+
 class AdaptiveSampler:
     """Holds the current rate and decides per-trace keep/drop.
 
@@ -520,6 +541,10 @@ def run_policy_engine_loop(
     """
     import asyncio
 
+    if forced_rate() is not None:
+        logger.info("Adaptive policy engine disabled by AGENT_OBS_SAMPLER_FORCE_RATE")
+        return
+
     async def on_change(decision: PolicyDecision) -> None:
         sampler.set_rate(decision.rate, decision.reason)
         if rate_file is not None:
@@ -606,7 +631,12 @@ def main(argv: Optional[list[str]] = None) -> int:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-    sampler = AdaptiveSampler()
+    forced = forced_rate()
+    sampler = (
+        AdaptiveSampler(initial_rate=forced[0], reason=forced[1])
+        if forced is not None
+        else AdaptiveSampler()
+    )
     proxy = SamplerProxy(
         downstream_url=args.downstream_url,
         public_key=os.environ.get("LANGFUSE_PUBLIC_KEY", ""),
