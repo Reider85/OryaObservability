@@ -5,6 +5,9 @@
 # the tag and GitHub Release, and when the version is missing from PyPI it
 # publishes the built distributions there. Both actions are independent and
 # idempotent, so a re-run (or a push that does not bump the version) is a no-op.
+# A push only publishes when it also created the tag; use workflow_dispatch to
+# retry a PyPI upload (e.g. after configuring the trusted publisher) without a
+# version bump.
 #
 # PyPI uses Trusted Publishing (OIDC) — no API token is stored in the repo.
 # Required setup on pypi.org (Publishing -> Add a pending publisher):
@@ -37,6 +40,7 @@ jobs:
       version: ${{ steps.detect.outputs.version }}
       tag_exists: ${{ steps.detect.outputs.tag_exists }}
       pypi_exists: ${{ steps.detect.outputs.pypi_exists }}
+      publish_needed: ${{ steps.detect.outputs.publish_needed }}
       action_needed: ${{ steps.detect.outputs.action_needed }}
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +52,8 @@ jobs:
       - name: Read version and check existing artifacts
         id: detect
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
 
@@ -94,8 +100,13 @@ jobs:
             pypi_exists=false
           fi
 
+          publish_needed=false
+          if [ "$pypi_exists" = "false" ] && { [ "$tag_exists" = "false" ] || [ "$EVENT_NAME" = "workflow_dispatch" ]; }; then
+            publish_needed=true
+          fi
+
           action_needed=false
-          if [ "$tag_exists" = "false" ] || [ "$pypi_exists" = "false" ]; then
+          if [ "$tag_exists" = "false" ] || [ "$publish_needed" = "true" ]; then
             action_needed=true
           fi
 
@@ -103,9 +114,10 @@ jobs:
             echo "version=${version}"
             echo "tag_exists=${tag_exists}"
             echo "pypi_exists=${pypi_exists}"
+            echo "publish_needed=${publish_needed}"
             echo "action_needed=${action_needed}"
           } >> "$GITHUB_OUTPUT"
-          echo "version=${version} tag_exists=${tag_exists} pypi_exists=${pypi_exists} action_needed=${action_needed}"
+          echo "version=${version} tag_exists=${tag_exists} pypi_exists=${pypi_exists} publish_needed=${publish_needed} action_needed=${action_needed}"
 
   build:
     name: Build distribution
@@ -159,7 +171,7 @@ jobs:
   publish:
     name: Publish to PyPI
     needs: [version, build]
-    if: needs.version.outputs.pypi_exists == 'false'
+    if: needs.version.outputs.publish_needed == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment:
