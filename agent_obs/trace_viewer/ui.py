@@ -971,6 +971,50 @@ async def trace_view(
     return html
 
 
+@app.get("/api/v1/traces/{trace_id}/audit-events")
+async def get_trace_audit_events(
+    trace_id: str,
+    hot_store: HotStore = Depends(get_hot_store)
+):
+    """Get security audit events for a specific trace ID (PP46)."""
+    try:
+        # Get audit events from HotStore
+        audit_events = hot_store.get_audit_events(trace_id=trace_id, limit=100)
+        
+        # Convert to UI-friendly format
+        formatted_events = []
+        for event in audit_events:
+            try:
+                actor = json.loads(event[3]) if event[3] else {}
+                resource = json.loads(event[6]) if event[6] else {}
+                
+                formatted_event = {
+                    "audit_id": event[0],
+                    "timestamp": event[1].timestamp() if hasattr(event[1], 'timestamp') else event[1],
+                    "trace_id": event[2],
+                    "tenant_id": actor.get("tenant_id", ""),
+                    "user_id": actor.get("user_id", ""),
+                    "agent_id": actor.get("agent_id", ""),
+                    "security_verdict": event[4].replace("security.", ""),
+                    "decision": event[5],
+                    "security_score": resource.get("security_score", 0.0),
+                    "redacted_fields_count": resource.get("redacted_fields_count", 0),
+                    "policy_rule": resource.get("policy_rule"),
+                    "security_audit_id": resource.get("security_audit_id", ""),
+                    "obs_span_id": resource.get("obs_span_id", ""),
+                }
+                formatted_events.append(formatted_event)
+            except Exception as e:
+                logger.warning("Failed to convert audit event: %s", e)
+                continue
+        
+        return formatted_events
+        
+    except Exception as e:
+        logger.error("Failed to get audit events for trace %s: %s", trace_id, e)
+        return []
+
+
 @app.get("/api/traces/{trace_id}/spans/{span_id}/events")
 async def get_span_events(
     trace_id: str,
@@ -1466,6 +1510,25 @@ def generate_trace_html(data: Dict[str, Any]) -> str:
         .expand-compressed:hover {{ background-color: #218838; }}
         .compressed-name {{ color: #dc3545; font-weight: bold; }}
         .summary {{ margin-top: 8px; padding: 8px; background-color: #e3f2fd; border-radius: 4px; font-style: italic; color: #1565c0; }}
+        .security-audit-panel {{ margin: 20px 0; padding: 20px; border: 1px solid #e9ecef; border-radius: 8px; background-color: #f8f9fa; }}
+        .security-audit-panel h3 {{ margin: 0 0 15px 0; color: #2c3e50; font-size: 18px; }}
+        .security-audit-content {{ }}
+        .security-event {{ margin: 10px 0; padding: 12px; border: 1px solid #dee2e6; border-radius: 4px; background-color: white; }}
+        .security-event-header {{ display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }}
+        .security-event-title {{ font-weight: bold; color: #2c3e50; }}
+        .security-event-meta {{ font-size: 12px; color: #6c757d; }}
+        .security-verdict {{ padding: 4px 8px; border-radius: 12px; font-size: 11px; font-weight: 500; text-transform: uppercase; }}
+        .verdict-clean {{ background-color: #d4edda; color: #155724; }}
+        .verdict-flag {{ background-color: #fff3cd; color: #856404; }}
+        .verdict-block {{ background-color: #f8d7da; color: #721c24; }}
+        .decision-badge {{ padding: 4px 8px; border-radius: 12px; font-size: 11px; font-weight: 500; text-transform: uppercase; }}
+        .decision-forward {{ background-color: #cce5ff; color: #004085; }}
+        .decision-flag {{ background-color: #fff3cd; color: #856404; }}
+        .decision-block {{ background-color: #f8d7da; color: #721c24; }}
+        .security-details {{ font-size: 12px; color: #6c757d; margin-top: 8px; }}
+        .security-link {{ color: #e74c3c; text-decoration: none; font-weight: 500; }}
+        .security-link:hover {{ text-decoration: underline; }}
+        .no-security-events {{ color: #6c757d; font-style: italic; text-align: center; padding: 20px; }}
         {DRILL_DOWN_CSS}
     </style>
 </head>
@@ -1478,6 +1541,14 @@ def generate_trace_html(data: Dict[str, Any]) -> str:
             <div class="user-input">
                 <label for="user-input">User (for RBAC):</label>
                 <input type="text" id="user-input" placeholder="Enter username">
+            </div>
+        </div>
+        
+        <!-- Security Audit Panel -->
+        <div class="security-audit-panel">
+            <h3>Security Audit</h3>
+            <div id="security-audit-content">
+                <div class="loading">Loading security audit events...</div>
             </div>
         </div>
         
@@ -1739,7 +1810,74 @@ def generate_trace_html(data: Dict[str, Any]) -> str:
                     expandEvents: {expand_events}
                 }});
             }}
+            
+            // Load security audit events
+            loadSecurityAuditEvents();
         }});
+        
+        async function loadSecurityAuditEvents() {{
+            const traceId = document.querySelector('.trace-id').textContent;
+            const contentDiv = document.getElementById('security-audit-content');
+            
+            try {{
+                const response = await fetch(`/api/v1/traces/${{traceId}}/audit-events`);
+                if (!response.ok) {{
+                    if (response.status === 404) {{
+                        contentDiv.innerHTML = '<div class="no-security-events">No security audit events found for this trace</div>';
+                        return;
+                    }}
+                    throw new Error('Failed to load security audit events');
+                }}
+                
+                const events = await response.json();
+                
+                if (events.length === 0) {{
+                    contentDiv.innerHTML = '<div class="no-security-events">No security audit events found for this trace</div>';
+                    return;
+                }}
+                
+                // Render security events
+                const eventsHtml = events.map(event => renderSecurityEvent(event)).join('');
+                contentDiv.innerHTML = eventsHtml;
+                
+            }} catch (error) {{
+                console.error('Failed to load security audit events:', error);
+                contentDiv.innerHTML = '<div class="no-security-events">Failed to load security audit events</div>';
+            }}
+        }}
+        
+        function renderSecurityEvent(event) {{
+            const verdictClass = `verdict-${{event.security_verdict}}`;
+            const decisionClass = `decision-${{event.decision}}`;
+            
+            return `
+                <div class="security-event">
+                    <div class="security-event-header">
+                        <div class="security-event-title">${{event.security_verdict.toUpperCase()}}</div>
+                        <div>
+                            <span class="security-verdict ${{verdictClass}}">${{event.security_verdict}}</span>
+                            <span class="decision-badge ${{decisionClass}}" style="margin-left: 8px;">${{event.decision}}</span>
+                        </div>
+                    </div>
+                    <div class="security-event-meta">
+                        Score: ${{event.security_score.toFixed(2)}} | 
+                        Redacted Fields: ${{event.redacted_fields_count}} | 
+                        ${{event.policy_rule ? `Policy: ${{event.policy_rule}} | ` : ''}}
+                        ${{event.timestamp ? `Time: ${{new Date(event.timestamp * 1000).toLocaleString()}}` : ''}}
+                    </div>
+                    <div class="security-details">
+                        <div>Agent: ${{event.agent_id || 'Unknown'}}</div>
+                        <div>User: ${{event.user_id || 'Unknown'}}</div>
+                        <div>Tenant: ${{event.tenant_id || 'Unknown'}}</div>
+                        <div>
+                            <a href="https://orya-security-ui/traces/${{event.security_audit_id}}" target="_blank" class="security-link">
+                                View in OryaSecurity UI →
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }}
         
         // Flag for expand events
         const expandEvents = {expand_events};
