@@ -1,11 +1,32 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "agent-obs"
 version = "0.1.0"
 description = "Observability SDK for LLM agents (traces, cost tracking, metrics)"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+authors = [{ name = "Reider85" }]
+keywords = [
+    "observability",
+    "llm",
+    "llm-agents",
+    "tracing",
+    "telemetry",
+    "pii",
+    "slo",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
 requires-python = ">=3.11"
 # A-16 (OryaAgent): the install surface is deliberately light. The import
 # chain agent_obs -> observability/exporters/guardrail needs only the packages
@@ -73,6 +94,11 @@ cron = [
     # PP13: nightly_golden_eval needs the OpenAI client for pilot agent + judge
     "openai>=1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/Reider85/OryaObservability"
+Repository = "https://github.com/Reider85/OryaObservability"
+Issues = "https://github.com/Reider85/OryaObservability/issues"
 
 [tool.setuptools.packages.find]
 include = ["agent_obs*"]

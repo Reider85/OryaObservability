@@ -64,6 +64,7 @@ installed** — `--timeout=N` fails with "unrecognized arguments".
 - `tests/test_obs_pipeline.py`: PP41 `ObsPipeline` span enrichment — `Timing` (ttft/latency, non-streaming `ttft_ms=0`), SSE parsing (`parse_sse_chunk`/`iter_sse_json`, events split across chunks), request/response attribute extraction (model/temperature/messages/finish_reason), streaming usage aggregation from the final chunk, cost via `compute_cost` with injected price book (unknown model / `price_book=None` → tokens without cost), content-sampling (rate 0/100, `log_bodies=false`, truncation)
 - `tests/test_cost_attribution.py`: PP42 tenant-aware cost attribution — `attribution_from_headers` defaults (`default`/`unknown`/`anonymous`), span `cost.attribution.*` + `context.tenant_id` stamping, `CostAttributionTracker.record/spend_today/flush_once` (in-memory + mocked CH recompute + warm upsert + gauge + `CostAttributionAuditEvent`), `BudgetEnforcer` 80%/100% bands with env + `tenant_config` override, proxy 429/403 budget gate end-to-end (respx stub, blocked span exported, `TENANT_BUDGET_USD_DEFAULT<=0` disables)
 - `tests/conftest.py`: autouse fixture resetting the process-wide circuit-breaker registry around every test (prevents shared-breaker failure counts leaking across tests)
+- `tests/test_version_consistency.py`: guards `agent_obs.__version__ == pyproject.toml [project].version` (the release workflow in `.github/workflows/release.yml` fails when the two drift, which would tag a version the package does not report)
 
 ## Lint / typecheck
 
